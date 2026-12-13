@@ -3368,6 +3368,171 @@ index 95da0f7..0a3a7ae 100644
  }
  
  // pickyQueue is a, b and c, of which b can't play.
+diff --git a/internal/plugin/install.go b/internal/plugin/install.go
+index 7c73bef..c411903 100644
+--- a/internal/plugin/install.go
++++ b/internal/plugin/install.go
+@@ -72,7 +72,7 @@ var ErrNoRepo = errors.New("no such public repository on GitHub")
+ // githubAPI is GitHub's API; tests replace it, and installClient.
+ var (
+ 	githubAPI     = "https://api.github.com"
+-	installClient = &http.Client{Timeout: 10 * time.Minute}
++	installClient = &http.Client{Timeout: 10 * time.Minute, Transport: installTransport()}
+ )
+ 
+ var (
+diff --git a/internal/plugin/install_proxy.go b/internal/plugin/install_proxy.go
+new file mode 100644
+index 0000000..a5d4c73
+--- /dev/null
++++ b/internal/plugin/install_proxy.go
+@@ -0,0 +1,59 @@
++package plugin
++
++import (
++	"github.com/egoist/mygo/netproxy"
++	"golang.org/x/net/http/httpproxy"
++	"net/http"
++	"net/url"
++	"os"
++	"strings"
++)
++
++func installTransport() *http.Transport {
++	t := netproxy.Transport().Clone()
++	t.Proxy = func(r *http.Request) (*url.URL, error) {
++		for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
++			if os.Getenv(key) != "" {
++				return netproxy.Proxy(r)
++			}
++		}
++		if server, bypass, ok := manualInstallProxy(); ok {
++			if extra := os.Getenv("NO_PROXY"); extra != "" {
++				bypass += ";" + strings.ReplaceAll(extra, ",", ";")
++			}
++			return staticInstallProxy(server, bypass)(r.URL)
++		}
++		return netproxy.Proxy(r)
++	}
++	return t
++}
++
++func staticInstallProxy(server, bypass string) func(*url.URL) (*url.URL, error) {
++	httpProxy, httpsProxy := server, server
++	if strings.Contains(server, "=") {
++		httpProxy, httpsProxy = "", ""
++		for _, part := range strings.Split(server, ";") {
++			key, value, ok := strings.Cut(part, "=")
++			if !ok {
++				continue
++			}
++			switch strings.ToLower(strings.TrimSpace(key)) {
++			case "http":
++				httpProxy = strings.TrimSpace(value)
++			case "https":
++				httpsProxy = strings.TrimSpace(value)
++			}
++		}
++	}
++	local := strings.Contains(strings.ToLower(bypass), "<local>")
++	bypass = strings.ReplaceAll(bypass, ";", ",")
++	// httpproxy already excludes localhost and loopback addresses.
++	bypass = strings.ReplaceAll(bypass, "<local>", "")
++	resolve := (&httpproxy.Config{HTTPProxy: httpProxy, HTTPSProxy: httpsProxy, NoProxy: bypass}).ProxyFunc()
++	return func(u *url.URL) (*url.URL, error) {
++		if local && !strings.ContainsAny(u.Hostname(), ".:") {
++			return nil, nil
++		}
++		return resolve(u)
++	}
++}
+diff --git a/internal/plugin/install_proxy_other.go b/internal/plugin/install_proxy_other.go
+new file mode 100644
+index 0000000..72c7456
+--- /dev/null
++++ b/internal/plugin/install_proxy_other.go
+@@ -0,0 +1,5 @@
++//go:build !windows
++
++package plugin
++
++func manualInstallProxy() (string, string, bool) { return "", "", false }
+diff --git a/internal/plugin/install_proxy_test.go b/internal/plugin/install_proxy_test.go
+new file mode 100644
+index 0000000..8a39b8f
+--- /dev/null
++++ b/internal/plugin/install_proxy_test.go
+@@ -0,0 +1,38 @@
++package plugin
++
++import (
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"testing"
++)
++
++// A manual proxy must receive update requests instead of direct DNS resolution.
++func TestInstallManualProxyRequest(t *testing.T) {
++	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		if r.URL.Host != "unresolvable.invalid" {
++			t.Errorf("host: %s", r.URL.Host)
++		}
++		io.WriteString(w, "release")
++	}))
++	defer proxy.Close()
++	resolve := staticInstallProxy("http="+proxy.URL+";https="+proxy.URL, "*.internal;<local>")
++	c := http.Client{Transport: &http.Transport{Proxy: func(r *http.Request) (*url.URL, error) { return resolve(r.URL) }}}
++	res, err := c.Get("http://unresolvable.invalid/releases/latest")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer res.Body.Close()
++	b, _ := io.ReadAll(res.Body)
++	if string(b) != "release" {
++		t.Fatal(string(b))
++	}
++	for _, host := range []string{"localhost", "127.0.0.1", "host.internal"} {
++		u, _ := url.Parse("https://" + host)
++		p, err := resolve(u)
++		if err != nil || p != nil {
++			t.Errorf("bypass %s: %v %v", host, p, err)
++		}
++	}
++}
+diff --git a/internal/plugin/install_proxy_windows.go b/internal/plugin/install_proxy_windows.go
+new file mode 100644
+index 0000000..35b381c
+--- /dev/null
++++ b/internal/plugin/install_proxy_windows.go
+@@ -0,0 +1,26 @@
++package plugin
++
++import "golang.org/x/sys/windows/registry"
++
++// Read an explicitly enabled manual proxy when WinHTTP resolves no proxy.
++// PAC configurations remain owned by the framework resolver.
++func manualInstallProxy() (server, bypass string, ok bool) {
++	k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Internet Settings`, registry.QUERY_VALUE)
++	if err != nil {
++		return
++	}
++	defer k.Close()
++	if pac, _, _ := k.GetStringValue("AutoConfigURL"); pac != "" {
++		return
++	}
++	enabled, _, err := k.GetIntegerValue("ProxyEnable")
++	if err != nil || enabled != 1 {
++		return
++	}
++	server, _, err = k.GetStringValue("ProxyServer")
++	if err != nil || server == "" {
++		return "", "", false
++	}
++	bypass, _, _ = k.GetStringValue("ProxyOverride")
++	return server, bypass, true
++}
 diff --git a/internal/plugin/playback_error_test.go b/internal/plugin/playback_error_test.go
 new file mode 100644
 index 0000000..dbd2df9

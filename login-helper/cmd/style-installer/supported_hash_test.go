@@ -17,10 +17,13 @@ func TestEnhancementStatus(t *testing.T) {
 		{payload, "installed"},
 		{officialHash, "not-installed"},
 		{official125Hash, "not-installed"},
+		{"f665d9db6403eea471000ab3f97f237ff5cc2e2f03e93bdec74c424a5c9dbf49", "not-installed"},
+		{"f665d9db6403eea471000ab3f97f237ff5cc2e2f03e93bdec74c424a5c9dbf48", "unsupported"},
 		{previousOfficialHash, "not-installed"},
 		{previousEnhanced124Hash, "update-available"},
 		{previousEnhanced0610Hash, "update-available"},
 		{enhanced0613Hash, "update-available"},
+		{enhanced0615Hash, "update-available"},
 		{previousSettingsHash, "update-available"},
 		{"unverified-build", "unsupported"},
 	} {

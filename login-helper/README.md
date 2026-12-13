@@ -8,7 +8,7 @@
 
 ```sh
 node scripts/build-login-helper.mjs
-node scripts/build-style-player.mjs <未修改的-MyGo-v0.1.22-源码目录>
+node scripts/build-style-player.mjs <未修改的-MyGo-v0.1.26-源码目录>
 go -C login-helper run ./cmd/package -root .. -native ../dist/login-helper -out ../dist
 ```
 
@@ -38,7 +38,7 @@ go -C login-helper run ./cmd/package -root .. -native ../dist/login-helper -out 
 
 ## 随插件安装的增强组件（自 0.6.6 起）
 
-Windows ZIP 包含 `native/style-installer.exe`、`native/layout-player.exe`、校验清单和完整对应源码。增强程序包含听歌模式布局、插件设置动作、侧栏兼容规则，以及原有 Windows 任务栏播放条和逐字歌词显示；不包含登录补丁。原版首次仍需确认更新主程序；新主程序有设置页按钮后，侧栏重复项隐藏。
+Windows ZIP 包含 `native/style-installer.exe`、`native/layout-player.exe`、校验清单和完整对应源码。增强程序包含听歌模式布局、插件设置动作、侧栏兼容规则，以及原有 Windows 任务栏播放条和逐字歌词显示；不包含登录补丁。原版首次仍需确认更新主程序；增强版在“插件 → 已安装 → 汽水音乐”卡片提供界面增强按钮，侧栏隐藏重复入口。
 
 管理窗口使用与 MyGo 相同的原生 UI 控件，不使用 MessageBox 或浏览器。它随系统深浅外观显示，明确列出组件及实际安装状态，默认回车不会安装，Esc 可在确认前取消。原生窗口在完成双向管道交接前保持隐藏，Node 启动器随后退出。确认后在后台执行原有备份和更新事务，关闭与退出事件不会中断复制或回退；即使 UI 事件循环异常退出，主协程也会等待事务结果。事务完成后有独立的退出上限，避免后台助手残留。
 
